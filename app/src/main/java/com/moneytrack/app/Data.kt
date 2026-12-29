@@ -34,6 +34,13 @@ import java.util.UUID
 object SettingsKeys {
     const val GOAL_FEN = "goal_fen"
     const val TOTAL_BUDGET_FEN = "total_budget_fen"
+    const val AUTO_RECORD_ENABLED = "auto_record_enabled"
+}
+
+object PendingStatus {
+    const val PENDING = "PENDING"
+    const val CONFIRMED = "CONFIRMED"
+    const val IGNORED = "IGNORED"
 }
 
 object TxType {
@@ -95,7 +102,8 @@ data class TransactionEntity(
     val fingerprint: String = "",
     val toAccount: String? = null,
     @ColumnInfo(defaultValue = "''") val uid: String = UUID.randomUUID().toString(),
-    val dedupeKey: String? = null
+    val dedupeKey: String? = null,
+    @ColumnInfo(defaultValue = "''") val counterparty: String = ""
 ) : Parcelable
 
 @Entity(tableName = "settings")
@@ -114,6 +122,34 @@ data class BudgetEntity(
     @PrimaryKey val category: String,
     val amountFen: Long
 )
+
+@Entity(
+    tableName = "pending_transactions",
+    indices = [
+        Index(value = ["dedupeKey"], unique = true),
+        Index(value = ["status"]),
+        Index(value = ["occurredAt"])
+    ]
+)
+@Parcelize
+data class PendingTransactionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val counterparty: String = "",
+    val amount: Long,
+    val type: String,
+    val account: String,
+    val category: String,
+    val occurredAt: Long,
+    val date: String,
+    val note: String = "",
+    val sourcePackage: String,
+    val sourceName: String,
+    val rawText: String = "",
+    val dedupeKey: String,
+    val status: String = PendingStatus.PENDING,
+    val createdAt: Long = System.currentTimeMillis()
+) : Parcelable
 
 @Dao
 interface MoneyDao {
@@ -182,11 +218,35 @@ interface MoneyDao {
 
     @Query("SELECT COUNT(*) FROM transactions")
     suspend fun countTransactions(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPending(pending: PendingTransactionEntity): Long
+
+    @Update
+    suspend fun updatePending(pending: PendingTransactionEntity)
+
+    @Query("SELECT * FROM pending_transactions ORDER BY occurredAt DESC, id DESC")
+    fun observePending(): Flow<List<PendingTransactionEntity>>
+
+    @Query("SELECT * FROM pending_transactions WHERE status='PENDING' ORDER BY occurredAt DESC, id DESC")
+    fun observePendingOnly(): Flow<List<PendingTransactionEntity>>
+
+    @Query("SELECT * FROM pending_transactions ORDER BY occurredAt DESC, id DESC")
+    suspend fun getAllPending(): List<PendingTransactionEntity>
+
+    @Query("SELECT COUNT(*) FROM pending_transactions WHERE status='PENDING'")
+    fun observePendingCount(): Flow<Int>
 }
 
 @Database(
-    entities = [TransactionEntity::class, Setting::class, AccountEntity::class, BudgetEntity::class],
-    version = 2,
+    entities = [
+        TransactionEntity::class,
+        Setting::class,
+        AccountEntity::class,
+        BudgetEntity::class,
+        PendingTransactionEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class MoneyDb : RoomDatabase() {
@@ -239,6 +299,43 @@ abstract class MoneyDb : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN counterparty TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS pending_transactions (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "title TEXT NOT NULL, " +
+                        "counterparty TEXT NOT NULL, " +
+                        "amount INTEGER NOT NULL, " +
+                        "type TEXT NOT NULL, " +
+                        "account TEXT NOT NULL, " +
+                        "category TEXT NOT NULL, " +
+                        "occurredAt INTEGER NOT NULL, " +
+                        "date TEXT NOT NULL, " +
+                        "note TEXT NOT NULL, " +
+                        "sourcePackage TEXT NOT NULL, " +
+                        "sourceName TEXT NOT NULL, " +
+                        "rawText TEXT NOT NULL, " +
+                        "dedupeKey TEXT NOT NULL, " +
+                        "status TEXT NOT NULL, " +
+                        "createdAt INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_pending_transactions_dedupeKey " +
+                        "ON pending_transactions(dedupeKey)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_pending_transactions_status " +
+                        "ON pending_transactions(status)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_pending_transactions_occurredAt " +
+                        "ON pending_transactions(occurredAt)"
+                )
+            }
+        }
+
         private val DEFAULT_ACCOUNTS_CALLBACK = object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
@@ -259,7 +356,7 @@ abstract class MoneyDb : RoomDatabase() {
                 context.applicationContext,
                 MoneyDb::class.java,
                 "moneytrack.db"
-            ).addMigrations(MIGRATION_1_2).addCallback(DEFAULT_ACCOUNTS_CALLBACK).build().also { INSTANCE = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).addCallback(DEFAULT_ACCOUNTS_CALLBACK).build().also { INSTANCE = it }
         }
     }
 }

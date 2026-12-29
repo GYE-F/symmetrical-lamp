@@ -244,10 +244,15 @@ private fun OverviewTransactionRow(t: TransactionEntity) {
         else -> Gold
     }
     val sign = if (t.type == TxType.INCOME) "+" else if (t.type == TxType.EXPENSE) "-" else ""
+    val extra = if (t.counterparty.isNotBlank() && t.counterparty != t.title) {
+        " · 对方：${t.counterparty}"
+    } else {
+        ""
+    }
     val subtitle = if (t.type == TxType.TRANSFER) {
         "${t.date} · ${t.account} → ${t.toAccount.orEmpty()}"
     } else {
-        "${t.date} · ${t.category} · ${t.account}"
+        "${t.date} · ${t.category} · ${t.account}$extra"
     }
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),

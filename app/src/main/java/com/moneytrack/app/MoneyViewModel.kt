@@ -29,6 +29,9 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
     val budgets: StateFlow<List<BudgetEntity>> =
         dao.observeBudgets().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val pending: StateFlow<List<PendingTransactionEntity>> =
+        dao.observePending().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val settings: StateFlow<Map<String, String>> =
         dao.observeSettings().map { list -> list.associate { it.key to it.value } }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
@@ -63,6 +66,50 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 showMessage("保存失败：${e.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun confirmPending(pending: PendingTransactionEntity, edited: TransactionEntity? = null) {
+        viewModelScope.launch {
+            try {
+                val insertedId = withContext(Dispatchers.IO) {
+                    val item = edited?.copy(
+                        id = 0,
+                        uid = edited.uid.ifBlank { java.util.UUID.randomUUID().toString() },
+                        dedupeKey = pending.dedupeKey,
+                        counterparty = edited.counterparty.ifBlank { pending.counterparty }
+                    ) ?: pending.toDraftTransaction()
+                    dao.insertAccount(AccountEntity(item.account, AccountTypes.infer(item.account)))
+                    val id = dao.insert(item)
+                    dao.updatePending(pending.copy(status = PendingStatus.CONFIRMED))
+                    id
+                }
+                if (insertedId == -1L) showMessage("这笔记录已经在账本里了")
+                else showMessage("已确认入账")
+            } catch (e: Exception) {
+                showMessage("确认失败：${e.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun ignorePending(pending: PendingTransactionEntity) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    dao.updatePending(pending.copy(status = PendingStatus.IGNORED))
+                }
+                showMessage("已忽略这条待确认记录")
+            } catch (e: Exception) {
+                showMessage("忽略失败：${e.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun setAutoRecordEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                dao.putSetting(Setting(SettingsKeys.AUTO_RECORD_ENABLED, enabled.toString()))
             }
         }
     }
@@ -183,9 +230,10 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
                     val accounts = dao.getAllAccounts()
                     val budgets = dao.getAllBudgets()
                     val settings = dao.getAllSettings()
+                    val pending = dao.getAllPending()
 
                     val root = JSONObject().apply {
-                        put("version", 2)
+                        put("version", 3)
                         put("exportedAt", System.currentTimeMillis())
                         put("settings", JSONObject().apply {
                             settings.forEach { put(it.key, it.value) }
@@ -221,6 +269,28 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
                                     put("note", t.note)
                                     put("fingerprint", t.fingerprint)
                                     put("dedupeKey", t.dedupeKey.orEmpty())
+                                    put("counterparty", t.counterparty)
+                                })
+                            }
+                        })
+                        put("pending", JSONArray().apply {
+                            pending.forEach { p ->
+                                put(JSONObject().apply {
+                                    put("title", p.title)
+                                    put("counterparty", p.counterparty)
+                                    put("amountFen", p.amount)
+                                    put("type", p.type)
+                                    put("account", p.account)
+                                    put("category", p.category)
+                                    put("occurredAt", p.occurredAt)
+                                    put("date", p.date)
+                                    put("note", p.note)
+                                    put("sourcePackage", p.sourcePackage)
+                                    put("sourceName", p.sourceName)
+                                    put("rawText", p.rawText)
+                                    put("dedupeKey", p.dedupeKey)
+                                    put("status", p.status)
+                                    put("createdAt", p.createdAt)
                                 })
                             }
                         })
@@ -231,7 +301,7 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
                     app.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(payload) }
                         ?: throw IllegalStateException("无法写入备份文件")
                 }
-                showMessage("备份已导出：${dao.getAllTransactions().size} 笔交易")
+                showMessage("备份已导出：${dao.getAllTransactions().size} 笔交易，${dao.getAllPending().size} 条待确认")
             } catch (e: Exception) {
                 showMessage("导出失败：${e.message ?: "未知错误"}")
             }
@@ -250,17 +320,27 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 val result = withContext(Dispatchers.IO) { restoreFromText(text.trim()) }
-                showMessage("恢复完成：新增 ${result.first} 笔交易，${result.second} 个账户")
+                showMessage(
+                    "恢复完成：新增 ${result.transactions} 笔交易，" +
+                        "${result.accounts} 个账户，${result.pending} 条待确认"
+                )
             } catch (e: Exception) {
                 showMessage("恢复失败：${e.message ?: "文件格式不正确"}")
             }
         }
     }
 
-    private suspend fun restoreFromText(text: String): Pair<Int, Int> {
+    private data class RestoreResult(
+        val transactions: Int,
+        val accounts: Int,
+        val pending: Int
+    )
+
+    private suspend fun restoreFromText(text: String): RestoreResult {
         if (text.startsWith("[")) {
             val array = JSONArray(text)
-            return restoreTransactions(array)
+            val restored = restoreTransactions(array)
+            return RestoreResult(restored.first, restored.second, 0)
         }
 
         val root = JSONObject(text)
@@ -300,11 +380,49 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        var restoredTransactions = 0
         root.optJSONArray("transactions")?.let { array ->
             val restored = restoreTransactions(array)
-            return restored.first to (newAccounts + restored.second)
+            restoredTransactions = restored.first
+            newAccounts += restored.second
         }
-        return 0 to newAccounts
+
+        var restoredPending = 0
+        root.optJSONArray("pending")?.let { array ->
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val title = o.optString("title").trim()
+                val account = o.optString("account").trim()
+                val date = o.optString("date").trim()
+                val dedupeKey = o.optString("dedupeKey").trim()
+                val amount = o.optLong("amountFen", 0)
+                if (title.isEmpty() || account.isEmpty() || date.isEmpty() || dedupeKey.isEmpty() || amount <= 0) continue
+                val status = o.optString("status").takeIf {
+                    it == PendingStatus.PENDING || it == PendingStatus.CONFIRMED || it == PendingStatus.IGNORED
+                } ?: PendingStatus.PENDING
+                val id = dao.insertPending(
+                    PendingTransactionEntity(
+                        title = title,
+                        counterparty = o.optString("counterparty"),
+                        amount = amount,
+                        type = o.optString("type").ifBlank { TxType.EXPENSE },
+                        account = account,
+                        category = o.optString("category").ifBlank { "其他" },
+                        occurredAt = o.optLong("occurredAt", System.currentTimeMillis()),
+                        date = date,
+                        note = o.optString("note"),
+                        sourcePackage = o.optString("sourcePackage").ifBlank { "unknown" },
+                        sourceName = o.optString("sourceName").ifBlank { "自动记录" },
+                        rawText = o.optString("rawText"),
+                        dedupeKey = dedupeKey,
+                        status = status,
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
+                if (id > 0) restoredPending++
+            }
+        }
+        return RestoreResult(restoredTransactions, newAccounts, restoredPending)
     }
 
     private suspend fun restoreTransactions(array: JSONArray): Pair<Int, Int> {
@@ -335,7 +453,8 @@ class MoneyViewModel(application: Application) : AndroidViewModel(application) {
                 note = o.optString("note"),
                 fingerprint = o.optString("fingerprint"),
                 uid = uid,
-                dedupeKey = dedupeKey
+                dedupeKey = dedupeKey,
+                counterparty = o.optString("counterparty")
             )
             accounts += account
             if (!toAccount.isNullOrBlank()) accounts += toAccount

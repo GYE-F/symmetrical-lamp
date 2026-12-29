@@ -49,7 +49,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           VERSION_CODE: ${{ github.run_number }}
-          VERSION_NAME: 1.2.0
+          VERSION_NAME: 1.3.0
         run: ./gradlew --no-daemon assembleRelease
 
       - name: Upload release APK

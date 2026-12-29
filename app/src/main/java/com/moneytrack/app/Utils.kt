@@ -5,8 +5,11 @@ import java.math.RoundingMode
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 
 fun formatMoney(fen: Long): String =
     String.format(Locale.US, "¥%,.2f", BigDecimal.valueOf(fen, 2))
@@ -118,3 +121,22 @@ fun percentChange(current: Long, previous: Long): Float? {
     if (previous <= 0) return null
     return (current - previous).toFloat() / previous.toFloat() * 100f
 }
+
+fun formatDateTime(epochMillis: Long): String =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
+        .withZone(ZoneId.systemDefault())
+        .format(Instant.ofEpochMilli(epochMillis))
+
+fun PendingTransactionEntity.toDraftTransaction(): TransactionEntity = TransactionEntity(
+    id = 0,
+    title = counterparty.ifBlank { title },
+    amount = amount,
+    type = type,
+    category = category,
+    account = account,
+    date = date,
+    note = note,
+    uid = UUID.randomUUID().toString(),
+    dedupeKey = dedupeKey,
+    counterparty = counterparty
+)

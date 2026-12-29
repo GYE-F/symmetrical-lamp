@@ -12,8 +12,8 @@ val releaseKeystorePath = System.getenv("KEYSTORE_PATH")
 val releaseStorePassword = System.getenv("KEYSTORE_PASSWORD")
 val releaseKeyAlias = System.getenv("KEY_ALIAS") ?: "moneytrack"
 val releaseKeyPassword = System.getenv("KEY_PASSWORD") ?: releaseStorePassword
-val releaseVersionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 4
-val releaseVersionName = System.getenv("VERSION_NAME") ?: "1.2.0"
+val releaseVersionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 5
+val releaseVersionName = System.getenv("VERSION_NAME") ?: "1.3.0"
 val hasReleaseSigning = releaseKeystorePath?.let { !it.isBlank() && File(it).exists() } == true
 
 android {

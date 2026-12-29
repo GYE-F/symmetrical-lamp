@@ -90,6 +90,28 @@ class UtilsTest {
     }
 
     @Test
+    fun pendingDraftUsesCounterpartyAsTitle() {
+        val pending = PendingTransactionEntity(
+            title = "微信支付",
+            counterparty = "瑞幸咖啡",
+            amount = 1990L,
+            type = TxType.EXPENSE,
+            account = "微信",
+            category = "餐饮",
+            occurredAt = 1_798_000_000_000L,
+            date = "2026-12-29",
+            sourcePackage = "com.tencent.mm",
+            sourceName = "微信",
+            dedupeKey = "auto:test"
+        )
+        val draft = pending.toDraftTransaction()
+        assertEquals("瑞幸咖啡", draft.title)
+        assertEquals("瑞幸咖啡", draft.counterparty)
+        assertEquals("auto:test", draft.dedupeKey)
+        assertEquals("微信", draft.account)
+    }
+
+    @Test
     fun dateConversionRoundTrips() {
         val millis = dateToUtcMillis("2026-12-29")
         assertEquals("2026-12-29", utcMillisToDate(millis!!))

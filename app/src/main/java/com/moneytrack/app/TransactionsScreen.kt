@@ -280,10 +280,15 @@ private fun TransactionCard(
         TxType.EXPENSE -> "-"
         else -> ""
     }
+    val extra = if (t.counterparty.isNotBlank() && t.counterparty != t.title) {
+        " · 对方：${t.counterparty}"
+    } else {
+        ""
+    }
     val subtitle = if (t.type == TxType.TRANSFER) {
         "${t.date} · ${t.account} → ${t.toAccount.orEmpty()}"
     } else {
-        "${t.date} · ${t.category} · ${t.account}"
+        "${t.date} · ${t.category} · ${t.account}$extra"
     }
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),

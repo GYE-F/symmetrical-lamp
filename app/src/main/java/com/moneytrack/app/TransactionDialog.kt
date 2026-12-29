@@ -57,6 +57,7 @@ fun TransactionDialog(
     val defaultAccount = accountNames.firstOrNull() ?: "现金"
     var type by rememberSaveable { mutableStateOf(existing?.type ?: defaultType) }
     var title by rememberSaveable { mutableStateOf(existing?.title.orEmpty()) }
+    var counterparty by rememberSaveable { mutableStateOf(existing?.counterparty.orEmpty()) }
     var amountText by rememberSaveable {
         mutableStateOf(existing?.let { formatYuanInput(it.amount) } ?: "")
     }
@@ -119,6 +120,13 @@ fun TransactionDialog(
                             error = null
                         },
                         label = { Text("交易名称") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = counterparty,
+                        onValueChange = { counterparty = it },
+                        label = { Text("对方名称（可选）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -250,7 +258,8 @@ fun TransactionDialog(
                                 note = note.trim(),
                                 fingerprint = existing?.fingerprint ?: "",
                                 uid = existing?.uid ?: UUID.randomUUID().toString(),
-                                dedupeKey = existing?.dedupeKey
+                                dedupeKey = existing?.dedupeKey,
+                                counterparty = if (type == TxType.TRANSFER) "" else counterparty.trim()
                             )
                         )
                     }

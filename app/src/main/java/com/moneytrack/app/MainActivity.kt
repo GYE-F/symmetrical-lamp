@@ -17,9 +17,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.DonutLarge
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -71,6 +74,7 @@ fun MoneyTrackApp(viewModel: MoneyViewModel) {
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val budgets by viewModel.budgets.collectAsStateWithLifecycle()
+    val pending by viewModel.pending.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
 
@@ -80,6 +84,8 @@ fun MoneyTrackApp(viewModel: MoneyViewModel) {
     val categories = remember(transactions) {
         (DEFAULT_CATEGORIES + transactions.map { it.category }).distinct()
     }
+    val pendingCount = pending.count { it.status == PendingStatus.PENDING }
+    val autoRecordEnabled = settings[SettingsKeys.AUTO_RECORD_ENABLED] != "false"
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(message) {
@@ -91,8 +97,10 @@ fun MoneyTrackApp(viewModel: MoneyViewModel) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var month by rememberSaveable { mutableStateOf(currentMonth()) }
     var showAccounts by rememberSaveable { mutableStateOf(false) }
+    var showPending by rememberSaveable { mutableStateOf(false) }
     var showAdd by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf<TransactionEntity?>(null) }
+    var editingPending by rememberSaveable { mutableStateOf<PendingTransactionEntity?>(null) }
     var defaultType by rememberSaveable { mutableStateOf(TxType.EXPENSE) }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -105,7 +113,23 @@ fun MoneyTrackApp(viewModel: MoneyViewModel) {
         if (uri != null) viewModel.restoreBackup(uri)
     }
 
-    if (showAccounts) {
+    if (showPending) {
+        PendingScreen(
+            pending = pending,
+            autoRecordEnabled = autoRecordEnabled,
+            snackbarHostState = snackbarHostState,
+            onBack = { showPending = false },
+            onToggleAutoRecord = viewModel::setAutoRecordEnabled,
+            onConfirm = { viewModel.confirmPending(it) },
+            onEdit = { item ->
+                editingPending = item
+                editing = item.toDraftTransaction()
+                defaultType = item.type
+                showAdd = true
+            },
+            onIgnore = { viewModel.ignorePending(it) }
+        )
+    } else if (showAccounts) {
         AccountsScreen(
             accounts = accounts,
             transactions = transactions,
@@ -117,6 +141,7 @@ fun MoneyTrackApp(viewModel: MoneyViewModel) {
             onTransfer = {
                 showAccounts = false
                 editing = null
+                editingPending = null
                 defaultType = TxType.TRANSFER
                 showAdd = true
             }
@@ -139,6 +164,21 @@ fun MoneyTrackApp(viewModel: MoneyViewModel) {
                         }
                     },
                     actions = {
+                        IconButton(onClick = { showPending = true }) {
+                            BadgedBox(
+                                badge = {
+                                    if (pendingCount > 0) {
+                                        Badge(containerColor = Gold, contentColor = Black) {
+                                            Text(
+                                                if (pendingCount > 99) "99+" else pendingCount.toString()
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Default.Notifications, "待确认", tint = Gold)
+                            }
+                        }
                         IconButton(onClick = { importLauncher.launch(importMimeTypes()) }) {
                             Icon(Icons.Default.FileUpload, "导入账单", tint = Gold)
                         }
@@ -180,6 +220,7 @@ fun MoneyTrackApp(viewModel: MoneyViewModel) {
                     FloatingActionButton(
                         onClick = {
                             editing = null
+                            editingPending = null
                             defaultType = TxType.EXPENSE
                             showAdd = true
                         },
@@ -210,6 +251,7 @@ fun MoneyTrackApp(viewModel: MoneyViewModel) {
                     onMonthChange = { month = it },
                     onEdit = {
                         editing = it
+                        editingPending = null
                         defaultType = it.type
                         showAdd = true
                     },
@@ -258,11 +300,18 @@ fun MoneyTrackApp(viewModel: MoneyViewModel) {
             onDismiss = {
                 showAdd = false
                 editing = null
+                editingPending = null
             },
-            onSave = {
-                viewModel.saveTransaction(it)
+            onSave = { item ->
+                val pendingItem = editingPending
+                if (pendingItem != null) {
+                    viewModel.confirmPending(pendingItem, item)
+                } else {
+                    viewModel.saveTransaction(item)
+                }
                 showAdd = false
                 editing = null
+                editingPending = null
             }
         )
     }
