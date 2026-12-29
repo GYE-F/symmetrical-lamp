@@ -3,3 +3,9 @@
 local.properties
 **/build/
 .DS_Store
+*.p12
+*.jks
+*.keystore
+signing.properties
+keystore-password.txt
+.kotlin/

@@ -1,0 +1,357 @@
+package com.moneytrack.app
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+
+class MoneyViewModel(application: Application) : AndroidViewModel(application) {
+    private val dao = MoneyDb.get(application).dao()
+
+    val transactions: StateFlow<List<TransactionEntity>> =
+        dao.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val accounts: StateFlow<List<AccountEntity>> =
+        dao.observeAccounts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val budgets: StateFlow<List<BudgetEntity>> =
+        dao.observeBudgets().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val settings: StateFlow<Map<String, String>> =
+        dao.observeSettings().map { list -> list.associate { it.key to it.value } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    fun clearMessage() {
+        _message.value = null
+    }
+
+    private fun showMessage(text: String) {
+        _message.value = text
+    }
+
+    fun saveTransaction(item: TransactionEntity) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (item.account.isNotBlank()) {
+                        dao.insertAccount(AccountEntity(item.account, AccountTypes.infer(item.account)))
+                    }
+                    if (!item.toAccount.isNullOrBlank()) {
+                        dao.insertAccount(AccountEntity(item.toAccount, AccountTypes.infer(item.toAccount)))
+                    }
+                    if (item.id == 0L) {
+                        val id = dao.insert(item)
+                        if (id == -1L) throw IllegalStateException("记录重复或无法保存")
+                    } else {
+                        dao.update(item)
+                    }
+                }
+            } catch (e: Exception) {
+                showMessage("保存失败：${e.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun deleteTransaction(item: TransactionEntity) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { dao.delete(item) }
+            } catch (e: Exception) {
+                showMessage("删除失败：${e.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun restoreTransaction(item: TransactionEntity) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val id = dao.insert(item)
+                    if (id == -1L) showMessage("撤销失败：记录已存在")
+                }
+            } catch (e: Exception) {
+                showMessage("撤销失败：${e.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun importBill(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val parsed = withContext(Dispatchers.IO) { BillImporter.parse(app, uri) }
+                if (parsed.items.isEmpty()) {
+                    showMessage(parsed.message ?: "没有识别到可导入的交易")
+                    return@launch
+                }
+                val inserted = withContext(Dispatchers.IO) {
+                    val newAccounts = parsed.accounts.map {
+                        AccountEntity(it, AccountTypes.infer(it))
+                    }
+                    if (newAccounts.isNotEmpty()) dao.insertAccounts(newAccounts)
+                    val ids = dao.insertAll(parsed.items)
+                    ids.count { it > 0 }
+                }
+                val skipped = parsed.items.size - inserted
+                val parts = mutableListOf("导入完成：新增 $inserted 笔")
+                if (skipped > 0) parts += "重复跳过 $skipped 笔"
+                if (parsed.neutralSkipped > 0) parts += "忽略不计收支 ${parsed.neutralSkipped} 行"
+                if (parsed.invalidRows > 0) parts += "无法识别 ${parsed.invalidRows} 行"
+                showMessage(parts.joinToString("，"))
+            } catch (e: Exception) {
+                showMessage("导入失败：${e.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun setGoalFen(fen: Long) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                dao.putSetting(Setting(SettingsKeys.GOAL_FEN, fen.toString()))
+            }
+        }
+    }
+
+    fun setTotalBudgetFen(fen: Long) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                dao.putSetting(Setting(SettingsKeys.TOTAL_BUDGET_FEN, fen.toString()))
+            }
+        }
+    }
+
+    fun upsertBudget(category: String, amountFen: Long) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                dao.upsertBudget(BudgetEntity(category, amountFen))
+            }
+        }
+    }
+
+    fun deleteBudget(category: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { dao.deleteBudget(category) }
+        }
+    }
+
+    fun addAccount(account: AccountEntity) {
+        viewModelScope.launch {
+            val id = withContext(Dispatchers.IO) { dao.insertAccount(account) }
+            if (id == -1L) showMessage("账户「${account.name}」已存在")
+        }
+    }
+
+    fun updateAccount(account: AccountEntity) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { dao.updateAccount(account) }
+        }
+    }
+
+    fun deleteAccount(name: String) {
+        viewModelScope.launch {
+            val count = withContext(Dispatchers.IO) { dao.countAccountTransactions(name) }
+            if (count > 0) {
+                showMessage("账户「$name」还有 $count 笔交易，不能删除")
+                return@launch
+            }
+            withContext(Dispatchers.IO) { dao.deleteAccount(name) }
+            showMessage("账户「$name」已删除")
+        }
+    }
+
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val payload = withContext(Dispatchers.IO) {
+                    val txns = dao.getAllTransactions()
+                    val accounts = dao.getAllAccounts()
+                    val budgets = dao.getAllBudgets()
+                    val settings = dao.getAllSettings()
+
+                    val root = JSONObject().apply {
+                        put("version", 2)
+                        put("exportedAt", System.currentTimeMillis())
+                        put("settings", JSONObject().apply {
+                            settings.forEach { put(it.key, it.value) }
+                        })
+                        put("accounts", JSONArray().apply {
+                            accounts.forEach { account ->
+                                put(JSONObject().apply {
+                                    put("name", account.name)
+                                    put("type", account.type)
+                                    put("initialBalanceFen", account.initialBalanceFen)
+                                })
+                            }
+                        })
+                        put("budgets", JSONArray().apply {
+                            budgets.forEach { budget ->
+                                put(JSONObject().apply {
+                                    put("category", budget.category)
+                                    put("amountFen", budget.amountFen)
+                                })
+                            }
+                        })
+                        put("transactions", JSONArray().apply {
+                            txns.forEach { t ->
+                                put(JSONObject().apply {
+                                    put("uid", t.uid)
+                                    put("title", t.title)
+                                    put("amountFen", t.amount)
+                                    put("type", t.type)
+                                    put("category", t.category)
+                                    put("account", t.account)
+                                    put("toAccount", t.toAccount.orEmpty())
+                                    put("date", t.date)
+                                    put("note", t.note)
+                                    put("fingerprint", t.fingerprint)
+                                    put("dedupeKey", t.dedupeKey.orEmpty())
+                                })
+                            }
+                        })
+                    }
+                    root.toString(2)
+                }
+                withContext(Dispatchers.IO) {
+                    app.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(payload) }
+                        ?: throw IllegalStateException("无法写入备份文件")
+                }
+                showMessage("备份已导出：${dao.getAllTransactions().size} 笔交易")
+            } catch (e: Exception) {
+                showMessage("导出失败：${e.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun restoreBackup(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val text = withContext(Dispatchers.IO) {
+                    app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }
+                if (text.isNullOrBlank()) {
+                    showMessage("备份文件为空")
+                    return@launch
+                }
+                val result = withContext(Dispatchers.IO) { restoreFromText(text.trim()) }
+                showMessage("恢复完成：新增 ${result.first} 笔交易，${result.second} 个账户")
+            } catch (e: Exception) {
+                showMessage("恢复失败：${e.message ?: "文件格式不正确"}")
+            }
+        }
+    }
+
+    private suspend fun restoreFromText(text: String): Pair<Int, Int> {
+        if (text.startsWith("[")) {
+            val array = JSONArray(text)
+            return restoreTransactions(array)
+        }
+
+        val root = JSONObject(text)
+        root.optJSONObject("settings")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                dao.putSetting(Setting(key, obj.optString(key)))
+            }
+        }
+
+        var newAccounts = 0
+        root.optJSONArray("accounts")?.let { array ->
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val name = o.optString("name").trim()
+                if (name.isEmpty()) continue
+                val id = dao.insertAccount(
+                    AccountEntity(
+                        name = name,
+                        type = o.optString("type").ifBlank { AccountTypes.infer(name) },
+                        initialBalanceFen = o.optLong("initialBalanceFen", 0)
+                    )
+                )
+                if (id > 0) newAccounts++
+            }
+        }
+
+        root.optJSONArray("budgets")?.let { array ->
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val category = o.optString("category").trim()
+                val amount = o.optLong("amountFen", 0)
+                if (category.isNotEmpty() && amount > 0) {
+                    dao.upsertBudget(BudgetEntity(category, amount))
+                }
+            }
+        }
+
+        root.optJSONArray("transactions")?.let { array ->
+            val restored = restoreTransactions(array)
+            return restored.first to (newAccounts + restored.second)
+        }
+        return 0 to newAccounts
+    }
+
+    private suspend fun restoreTransactions(array: JSONArray): Pair<Int, Int> {
+        val items = mutableListOf<TransactionEntity>()
+        val accounts = mutableSetOf<String>()
+        for (i in 0 until array.length()) {
+            val o = array.optJSONObject(i) ?: continue
+            val title = o.optString("title").trim()
+            val account = o.optString("account").trim()
+            val date = o.optString("date").trim()
+            val amount = o.optLong("amountFen", 0)
+            if (title.isEmpty() || account.isEmpty() || date.isEmpty() || amount <= 0) continue
+            val type = o.optString("type").ifBlank { TxType.EXPENSE }
+            val uid = o.optString("uid").ifBlank {
+                val fp = o.optString("fingerprint")
+                if (fp.isNotBlank()) "legacy:$fp:$i" else "legacy:${sha256("$title|$amount|$type|$date|$account")}:$i"
+            }
+            val toAccount = o.optString("toAccount").ifBlank { null }
+            val dedupeKey = o.optString("dedupeKey").ifBlank { null }
+            items += TransactionEntity(
+                title = title,
+                amount = amount,
+                type = type,
+                category = o.optString("category").ifBlank { "其他" },
+                account = account,
+                toAccount = toAccount,
+                date = date,
+                note = o.optString("note"),
+                fingerprint = o.optString("fingerprint"),
+                uid = uid,
+                dedupeKey = dedupeKey
+            )
+            accounts += account
+            if (!toAccount.isNullOrBlank()) accounts += toAccount
+        }
+        var newAccounts = 0
+        if (accounts.isNotEmpty()) {
+            val accountIds = dao.insertAccounts(accounts.map { AccountEntity(it, AccountTypes.infer(it)) })
+            newAccounts = accountIds.count { it > 0 }
+        }
+        val ids = dao.insertAll(items)
+        val inserted = ids.count { it > 0 }
+        return inserted to newAccounts
+    }
+
+    private fun sha256(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+}

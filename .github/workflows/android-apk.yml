@@ -29,12 +29,29 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.1"
 
-      - name: Build debug APK
-        run: gradle assembleDebug
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "Missing repository secret KEYSTORE_BASE64" >&2
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/moneytrack-release.p12"
 
-      - name: Upload APK
+      - name: Build release APK
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/moneytrack-release.p12
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.1.0
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: MoneyTrack-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: MoneyTrack-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
