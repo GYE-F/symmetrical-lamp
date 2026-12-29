@@ -2,6 +2,7 @@ package com.moneytrack.app
 
 import android.content.Context
 import android.net.Uri
+import android.os.Parcelable
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -18,6 +19,7 @@ import androidx.room.Update
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
+import kotlinx.parcelize.Parcelize
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.nio.ByteBuffer
@@ -80,6 +82,7 @@ val DEFAULT_ACCOUNTS = listOf("现金", "微信", "支付宝", "银行卡")
         Index(value = ["dedupeKey"], unique = true)
     ]
 )
+@Parcelize
 data class TransactionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
@@ -93,17 +96,18 @@ data class TransactionEntity(
     val toAccount: String? = null,
     @ColumnInfo(defaultValue = "''") val uid: String = UUID.randomUUID().toString(),
     val dedupeKey: String? = null
-)
+) : Parcelable
 
 @Entity(tableName = "settings")
 data class Setting(@PrimaryKey val key: String, val value: String)
 
 @Entity(tableName = "accounts")
+@Parcelize
 data class AccountEntity(
     @PrimaryKey val name: String,
     val type: String = AccountTypes.OTHER,
     val initialBalanceFen: Long = 0
-)
+) : Parcelable
 
 @Entity(tableName = "budgets")
 data class BudgetEntity(
@@ -301,7 +305,10 @@ object BillImporter {
             return ParsedImport(emptyList(), 0, 0, emptySet(), "文件是空的")
         }
 
-        val text = decodeText(bytes)
+        return parseText(decodeText(bytes))
+    }
+
+    internal fun parseText(text: String): ParsedImport {
         val lines = text.split(Regex("\r\n|\n|\r"))
         val headerKeywords = listOf("金额", "交易时间", "交易对方", "商品", "收/支", "支付方式", "日期")
         val headerIndex = lines.indexOfFirst { line ->
@@ -406,7 +413,7 @@ object BillImporter {
         return ParsedImport(items, neutralSkipped, invalidRows, accounts, message)
     }
 
-    private fun decodeText(bytes: ByteArray): String {
+    internal fun decodeText(bytes: ByteArray): String {
         if (bytes.size >= 2) {
             if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
                 return String(bytes, Charsets.UTF_16LE).removePrefix("\uFEFF")

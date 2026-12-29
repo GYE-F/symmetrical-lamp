@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 @Composable
 fun TransactionsScreen(
@@ -57,22 +58,39 @@ fun TransactionsScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var typeFilter by rememberSaveable { mutableStateOf("ALL") }
     var accountFilter by rememberSaveable { mutableStateOf("全部账户") }
+    var categoryFilter by rememberSaveable { mutableStateOf("全部分类") }
     var allTime by rememberSaveable { mutableStateOf(false) }
+    var useDateRange by rememberSaveable { mutableStateOf(false) }
+    var startDate by rememberSaveable { mutableStateOf("") }
+    var endDate by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     val accountOptions = remember(accounts) {
         listOf("全部账户") + accounts.map { it.name }.distinct()
     }
     val activeAccountFilter = if (accountFilter in accountOptions) accountFilter else "全部账户"
-    val base = if (allTime) transactions else transactions.forMonth(month)
-    val filtered = base.filter { t ->
+    val categoryOptions = remember(transactions) {
+        listOf("全部分类") +
+            transactions.map { it.category }.filter { it.isNotBlank() }.distinct().sorted()
+    }
+    val activeCategoryFilter = if (categoryFilter in categoryOptions) categoryFilter else "全部分类"
+    val invalidDateRange = useDateRange && startDate.isNotBlank() && endDate.isNotBlank() && startDate > endDate
+    val filtered = transactions.filter { t ->
         val typeOk = typeFilter == "ALL" || t.type == typeFilter
         val accountOk = activeAccountFilter == "全部账户" ||
             t.account == activeAccountFilter || t.toAccount == activeAccountFilter
+        val categoryOk = activeCategoryFilter == "全部分类" || t.category == activeCategoryFilter
+        val dateOk = when {
+            useDateRange -> !invalidDateRange &&
+                (startDate.isBlank() || t.date >= startDate) &&
+                (endDate.isBlank() || t.date <= endDate)
+            allTime -> true
+            else -> t.date.startsWith(month)
+        }
         val queryOk = query.isBlank() || listOf(
             t.title, t.note, t.category, t.account, t.toAccount.orEmpty()
         ).any { it.contains(query, ignoreCase = true) }
-        typeOk && accountOk && queryOk
+        typeOk && accountOk && categoryOk && dateOk && queryOk
     }
     val shownIncome = filtered.incomeTotal()
     val shownExpense = filtered.expenseTotal()
@@ -135,6 +153,7 @@ fun TransactionsScreen(
             )
             FilterChip(
                 selected = allTime,
+                enabled = !useDateRange,
                 onClick = { allTime = !allTime },
                 label = { Text("全部时间") },
                 colors = FilterChipDefaults.filterChipColors(
@@ -144,7 +163,63 @@ fun TransactionsScreen(
             )
         }
 
-        if (!allTime) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            DropdownField(
+                label = "分类",
+                value = activeCategoryFilter,
+                options = categoryOptions,
+                onSelect = { categoryFilter = it },
+                modifier = Modifier.weight(1f)
+            )
+            FilterChip(
+                selected = useDateRange,
+                onClick = {
+                    if (!useDateRange) {
+                        if (startDate.isBlank()) startDate = "$month-01"
+                        if (endDate.isBlank()) endDate = LocalDate.now().toString()
+                        allTime = false
+                    }
+                    useDateRange = !useDateRange
+                },
+                label = { Text("自定义日期") },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = Gold,
+                    selectedLabelColor = Black
+                )
+            )
+        }
+
+        if (useDateRange) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DateField(
+                    label = "开始日期",
+                    date = startDate,
+                    onDateChange = { startDate = it },
+                    modifier = Modifier.weight(1f)
+                )
+                DateField(
+                    label = "结束日期",
+                    date = endDate,
+                    onDateChange = { endDate = it },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (invalidDateRange) {
+                Text(
+                    "开始日期晚于结束日期，请调整",
+                    color = ExpenseRed,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        } else if (!allTime) {
             MonthSelector(
                 month = month,
                 onMonthChange = onMonthChange,

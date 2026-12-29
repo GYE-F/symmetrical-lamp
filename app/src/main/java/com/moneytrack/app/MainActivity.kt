@@ -91,8 +91,8 @@ fun MoneyTrackApp(viewModel: MoneyViewModel) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var month by rememberSaveable { mutableStateOf(currentMonth()) }
     var showAccounts by rememberSaveable { mutableStateOf(false) }
-    var showAdd by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<TransactionEntity?>(null) }
+    var showAdd by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf<TransactionEntity?>(null) }
     var defaultType by rememberSaveable { mutableStateOf(TxType.EXPENSE) }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

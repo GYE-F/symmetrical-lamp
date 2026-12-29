@@ -108,3 +108,13 @@ fun monthCategoryExpense(
         .filter { it.type == TxType.EXPENSE }
         .groupBy { it.category }
         .mapValues { (_, list) -> list.sumOf { it.amount } }
+
+fun savingsRatePercent(income: Long, expense: Long): Float? {
+    if (income <= 0) return null
+    return (income - expense).toFloat() / income.toFloat() * 100f
+}
+
+fun percentChange(current: Long, previous: Long): Float? {
+    if (previous <= 0) return null
+    return (current - previous).toFloat() / previous.toFloat() * 100f
+}

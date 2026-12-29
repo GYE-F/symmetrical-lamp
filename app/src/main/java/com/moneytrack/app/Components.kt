@@ -1,14 +1,19 @@
 package com.moneytrack.app
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -18,12 +23,14 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -191,4 +198,54 @@ fun EmptyHint(text: String, modifier: Modifier = Modifier) {
         fontSize = 13.sp,
         modifier = modifier.padding(vertical = 12.dp)
     )
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DateField(
+    label: String,
+    date: String,
+    onDateChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var show by rememberSaveable { mutableStateOf(false) }
+    Box(modifier) {
+        OutlinedTextField(
+            value = date,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = {
+                Icon(Icons.Default.CalendarMonth, null, tint = Gold)
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Box(
+            Modifier
+                .matchParentSize()
+                .clickable { show = true }
+        )
+    }
+    if (show) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = dateToUtcMillis(date))
+        DatePickerDialog(
+            onDismissRequest = { show = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { onDateChange(utcMillisToDate(it)) }
+                    show = false
+                }) {
+                    Text("确定", color = Gold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { show = false }) {
+                    Text("取消", color = Muted)
+                }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
 }

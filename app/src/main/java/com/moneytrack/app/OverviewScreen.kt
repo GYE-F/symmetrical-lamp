@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 
 @Composable
 fun OverviewScreen(
@@ -45,6 +46,13 @@ fun OverviewScreen(
         .toList()
         .sortedByDescending { it.second }
     val recent = monthTransactions.take(5)
+    val previousMonth = shiftMonth(month, -1)
+    val previousTransactions = transactions.forMonth(previousMonth)
+    val previousIncome = previousTransactions.incomeTotal()
+    val previousExpense = previousTransactions.expenseTotal()
+    val savings = savingsRatePercent(monthIncome, monthExpense)
+    val incomeChange = percentChange(monthIncome, previousIncome)
+    val expenseChange = percentChange(monthExpense, previousExpense)
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -92,6 +100,15 @@ fun OverviewScreen(
                 SmallMetric("本月收入", monthIncome, IncomeGreen, Modifier.weight(1f))
                 SmallMetric("本月支出", monthExpense, ExpenseRed, Modifier.weight(1f))
             }
+        }
+
+        item {
+            MonthlyInsightCard(
+                savingsRate = savings,
+                incomeChange = incomeChange,
+                expenseChange = expenseChange,
+                previousMonth = previousMonth
+            )
         }
 
         if (totalBudgetFen > 0) {
@@ -247,4 +264,76 @@ private fun OverviewTransactionRow(t: TransactionEntity) {
             fontWeight = FontWeight.Bold
         )
     }
+}
+
+
+@Composable
+private fun MonthlyInsightCard(
+    savingsRate: Float?,
+    incomeChange: Float?,
+    expenseChange: Float?,
+    previousMonth: String
+) {
+    val savingsColor = when {
+        savingsRate == null -> Muted
+        savingsRate >= 0f -> IncomeGreen
+        else -> ExpenseRed
+    }
+    val incomeColor = when {
+        incomeChange == null -> Muted
+        incomeChange >= 0f -> IncomeGreen
+        else -> ExpenseRed
+    }
+    val expenseColor = when {
+        expenseChange == null -> Muted
+        expenseChange <= 0f -> IncomeGreen
+        else -> ExpenseRed
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("本月洞察", color = Gold, fontWeight = FontWeight.Bold)
+            InsightRow(
+                label = "储蓄率",
+                value = savingsRate?.let { String.format(Locale.US, "%.0f%%", it) } ?: "—",
+                color = savingsColor
+            )
+            InsightRow(
+                label = "收入较上月",
+                value = incomeChange?.let { formatPercentChange(it) } ?: "上月无收入",
+                color = incomeColor
+            )
+            InsightRow(
+                label = "支出较上月",
+                value = expenseChange?.let { formatPercentChange(it) } ?: "上月无支出",
+                color = expenseColor
+            )
+            Text(
+                "对比月份：${monthLabel(previousMonth)}",
+                color = Muted,
+                fontSize = 12.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun InsightRow(label: String, value: String, color: Color) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = Color.White)
+        Text(value, color = color, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+private fun formatPercentChange(value: Float): String {
+    if (kotlin.math.abs(value) < 0.5f) return "持平"
+    return String.format(Locale.US, "%+.0f%%", value)
 }

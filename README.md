@@ -7,14 +7,15 @@
 - 多账户管理：现金、微信、支付宝、银行卡、信用卡、其他
 - 账户初始余额、转账、按账户计算余额和净资产
 - 月度总预算与分类预算，超支/剩余进度
-- 交易搜索、类型/账户筛选、全部时间切换
-- 月度收支统计、分类占比、最近交易
+- 交易搜索、类型/账户/分类筛选、月份或自定义日期范围
+- 月度收支统计、分类占比、最近交易、储蓄率、收入/支出环比
 - 储蓄目标（持久化保存）
 - 关键词自动分类（可在 `Categorizer` 中扩充规则）
 - 微信/支付宝 CSV 账单导入：编码识别、表头识别、交易号去重、跳过不计收支
 - JSON 备份与恢复（包含交易、账户、预算和设置，兼容旧版交易数组）
 - Room 本地数据库，无需注册账号、无需网络即可记账
 - 自定义应用图标、启动页、深色主题
+- 核心逻辑单元测试（金额/日期/预算/分类/CSV 解析/编码）
 
 ## 环境
 - Android Studio Ladybug 或更新版本
@@ -72,7 +73,13 @@ Release 构建会启用 R8 混淆和资源压缩，APK 位于 `app/build/outputs
 
 说明：Release 包使用 GitHub Secrets 中的固定签名密钥；不要提交 keystore、密码或 `signing.properties` 到仓库。若从旧 debug 包切换过来，因为签名不同，需要先卸载旧包再安装 release 包；之后同一个密钥签名的版本可以直接覆盖升级。
 
+## 测试
+```bash
+./gradlew testDebugUnitTest
+```
+
 ## 当前版本
-- 版本：1.1.0
-- 已通过本地 `assembleDebug` 和签名 `assembleRelease` 构建验证
+- 版本：1.2.0
+- 已通过本地 `assembleDebug`、`testDebugUnitTest` 和签名 `assembleRelease` 构建验证
 - 已在 Android 真机完成基础流程测试：新增、重复记账、转账、账户余额、搜索筛选、预算、储蓄目标持久化、CSV 导入、备份与恢复、旧数据库迁移
+- GitHub Actions 使用较新的 action 版本（checkout v7、setup-java v6、setup-gradle v6、upload-artifact v7）

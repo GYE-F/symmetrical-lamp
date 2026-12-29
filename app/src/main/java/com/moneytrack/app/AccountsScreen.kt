@@ -57,8 +57,8 @@ fun AccountsScreen(
 ) {
     BackHandler(onBack = onBack)
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
-    var editingAccount by remember { mutableStateOf<AccountEntity?>(null) }
-    var deletingAccount by remember { mutableStateOf<AccountEntity?>(null) }
+    var editingAccount by rememberSaveable { mutableStateOf<AccountEntity?>(null) }
+    var deletingAccount by rememberSaveable { mutableStateOf<AccountEntity?>(null) }
 
     Scaffold(
         containerColor = Black,
